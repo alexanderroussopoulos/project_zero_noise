@@ -189,6 +189,7 @@ class GWComposedSampler(ComposedSampler):
         event_data: dict,
         event_metadata: Optional[dict] = None,
         fixed_context_parameters: Optional[dict] = None,
+        sampling_noise: bool = False,
     ) -> "GWComposedSampler":
         """Build a single-network GW sampler from a model and event data.
 
@@ -219,6 +220,9 @@ class GWComposedSampler(ComposedSampler):
             the network is given its logarithm. A model whose luminosity-distance
             prior is truncated at `luminosity_distance_max` takes that bound in Mpc,
             e.g. `{"luminosity_distance_max": 2000.0}`.
+        sampling_noise : bool, default False
+            Draw each sample for its own white-noise realisation added to the data
+            (for zero-noise injections); see `GWSamplerContext.from_model_metadata`.
 
         Returns
         -------
@@ -232,7 +236,11 @@ class GWComposedSampler(ComposedSampler):
             outside the trained range.
         """
         context = GWSamplerContext.from_model(
-            model, event_data, event_metadata, fixed_context_parameters
+            model,
+            event_data,
+            event_metadata,
+            fixed_context_parameters,
+            sampling_noise=sampling_noise,
         )
         data_settings = model.base_metadata["train_settings"]["data"]
         context_parameters = data_settings.get("context_parameters") or []
@@ -274,6 +282,7 @@ class GWComposedSampler(ComposedSampler):
         event_data: dict,
         event_metadata: Optional[dict] = None,
         num_iterations: int = 30,
+        sampling_noise: bool = False,
     ) -> "GWComposedSampler":
         """Build a multi-iteration time-GNPE sampler from an init + main model pair.
 
@@ -297,6 +306,9 @@ class GWComposedSampler(ComposedSampler):
             Per-event metadata.
         num_iterations : int, default 30
             Number of Gibbs sweeps.
+        sampling_noise : bool, default False
+            Add a fresh white-noise realisation per sample to the data the networks
+            see (redrawn in every sweep); see `from_model`.
 
         Returns
         -------
@@ -306,7 +318,9 @@ class GWComposedSampler(ComposedSampler):
         # Build the context from the main model: it owns the analysis (likelihood,
         # prior, inference parameters). The init model shares the data domain and
         # preprocessing (asserted above), so prepared_data() is identical either way.
-        context = GWSamplerContext.from_model(main_model, event_data, event_metadata)
+        context = GWSamplerContext.from_model(
+            main_model, event_data, event_metadata, sampling_noise=sampling_noise
+        )
         inference_parameters = main_model.base_metadata["train_settings"]["data"][
             "inference_parameters"
         ]
@@ -330,6 +344,7 @@ class GWComposedSampler(ComposedSampler):
         proxy_source: Factor,
         event_data: dict,
         event_metadata: Optional[dict] = None,
+        sampling_noise: bool = False,
     ) -> "GWComposedSampler":
         """Build a single-step (density-preserving) time-GNPE sampler.
 
@@ -351,12 +366,17 @@ class GWComposedSampler(ComposedSampler):
             The raw event data (strain + ASDs).
         event_metadata : dict, optional
             Per-event metadata.
+        sampling_noise : bool, default False
+            Add a fresh white-noise realisation per sample to the data the network
+            sees; see `from_model`.
 
         Returns
         -------
         GWComposedSampler
         """
-        context = GWSamplerContext.from_model(main_model, event_data, event_metadata)
+        context = GWSamplerContext.from_model(
+            main_model, event_data, event_metadata, sampling_noise=sampling_noise
+        )
         inference_parameters = main_model.base_metadata["train_settings"]["data"][
             "inference_parameters"
         ]

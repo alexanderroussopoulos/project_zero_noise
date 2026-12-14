@@ -32,12 +32,17 @@ class SamplerContext(Protocol):
         The device the chain runs on. Steps that create new tensors, rather than
         transforming existing ones, create them on this device so that they can be
         combined with the outputs of networks running on a GPU.
+    sampling_noise : bool
+        Whether `prepared_data` adds an independent noise realisation to each row it
+        returns (for zero-noise injections). Data-conditional factors then draw one
+        sample per data row, so that every sample sees its own noise.
     """
 
     event_metadata: Optional[dict]
     device: Union[torch.device, str]
+    sampling_noise: bool
 
-    def prepared_data(self, conditioning=None) -> torch.Tensor:
+    def prepared_data(self, conditioning=None, num_rows=None) -> torch.Tensor:
         """The event data in the representation the networks condition on.
 
         Parameters
@@ -48,6 +53,9 @@ class SamplerContext(Protocol):
             the result has one data row per conditioning row. Only the columns the
             data preparation depends on (for example a heterodyning proxy) affect
             the result; the other columns condition the network alone.
+        num_rows : int, optional
+            Without `conditioning`, the number of rows to return. Required with
+            `sampling_noise`, where the rows differ.
 
         Returns
         -------

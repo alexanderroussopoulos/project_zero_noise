@@ -74,6 +74,7 @@ class SamplingInput(Input):
             self.chirp_mass_scan_settings = convert_string_to_dict(args.chirp_mass_scan)
         self.num_samples = args.num_samples
         self.batch_size = args.batch_size
+        self.sampling_noise = args.sampling_noise
         self.density_recovery_settings = args.density_recovery_settings
 
         # self.sampler = args.sampler
@@ -215,6 +216,7 @@ class SamplingInput(Input):
                 self.context,
                 event_metadata=self.event_metadata,
                 num_iterations=self.num_gnpe_iterations,
+                sampling_noise=self.sampling_noise,
             )
         else:
             self.gnpe = False
@@ -228,6 +230,7 @@ class SamplingInput(Input):
                 self.context,
                 event_metadata=self.event_metadata,
                 fixed_context_parameters=self.fixed_context_parameters,
+                sampling_noise=self.sampling_noise,
             )
         self.dingo_sampler.provenance_extra["models"] = self._model_paths()
         if scan_provenance is not None:
@@ -314,6 +317,7 @@ class SamplingInput(Input):
             FlowFactor(unconditional_model),
             self.context,
             event_metadata=self.event_metadata,
+            sampling_noise=self.sampling_noise,
         )
         self.dingo_sampler.provenance_extra["models"] = self._model_paths()
         # The recovery recipe: the Gibbs chain that generated the NDE's training
@@ -334,6 +338,7 @@ class SamplingInput(Input):
             self._recover_log_prob_composed()
 
         self.dingo_sampler.provenance_extra["sampling_seed"] = self.sampling_seed
+        self.dingo_sampler.provenance_extra["sampling_noise"] = self.sampling_noise
         self.dingo_sampler.run_sampler(self.num_samples, batch_size=self.batch_size)
         self.dingo_sampler.to_hdf5(label=self.label, outdir=self.result_directory)
 

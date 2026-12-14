@@ -1613,6 +1613,13 @@ def create_parser(top_level=True, usage=None):
         "Default is 50000",
     )
     sampler_parser.add(
+        "--sampling-noise",
+        action="store_true",
+        help="Add an independent white-noise realisation to the whitened data for "
+        "each sample during network sampling. Intended for zero-noise injections: "
+        "importance sampling then reweights to the zero-noise posterior.",
+    )
+    sampler_parser.add(
         "--sampling-seed",
         type=noneint,
         default=None,
