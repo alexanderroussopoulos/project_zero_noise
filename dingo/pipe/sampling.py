@@ -216,7 +216,10 @@ class SamplingInput(Input):
                 self.context,
                 event_metadata=self.event_metadata,
                 num_iterations=self.num_gnpe_iterations,
-                sampling_noise=self.sampling_noise,
+                # With density recovery, the Gibbs samples only train the proxy NDE,
+                # whose density is exact for any proxy distribution: sampling noise
+                # is needed in the final single-step pass alone.
+                sampling_noise=self.sampling_noise and not self.recover_log_prob,
             )
         else:
             self.gnpe = False
