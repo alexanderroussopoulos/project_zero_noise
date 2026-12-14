@@ -881,8 +881,9 @@ class GNPEFlowFactor(Factor):
         proxies = {p: given[p] for p in self.proxy_parameters}
         n_rows = _n_rows(proxies)
         x = {"extrinsic_parameters": dict(proxies), "parameters": {}}
-        d = context.prepared_data().clone()
-        x["data"] = d.expand(n_rows, *d.shape)
+        # One data row per proxy row (each with its own noise realisation when the
+        # context adds sampling noise).
+        x["data"] = context.prepared_data(conditioning=proxies)
         x = self.transform_pre(x)
         self.model.network.eval()
         with torch.no_grad():
