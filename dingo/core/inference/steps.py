@@ -312,6 +312,14 @@ class FlowFactor(Factor):
         if self.unconditional:
             with torch.no_grad():
                 z, log_prob = self.model.sample_and_log_prob(num_samples=num_samples)
+        elif not self.context_parameters and getattr(context, "sampling_noise", False):
+            # One data row per sample, each with its own noise realisation: draw one
+            # sample per row -> (num_samples, 1, dim).
+            data = _network_inputs(context.prepared_data(num_rows=num_samples))
+            with torch.no_grad():
+                z, log_prob = self.model.sample_and_log_prob(*data, num_samples=1)
+            z = z.squeeze(1)
+            log_prob = log_prob.squeeze(1)
         elif not self.context_parameters:
             data = _network_inputs(context.prepared_data(), rows=1)
             with torch.no_grad():

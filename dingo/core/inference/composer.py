@@ -313,7 +313,16 @@ class ChainComposer:
         ------
         ValueError
             If the chain is density-free (contains a `GibbsBlock`).
+        NotImplementedError
+            If the context adds sampling noise: each sample's density is that of its
+            own noise realisation, which is not stored and cannot be re-evaluated.
         """
+        if getattr(context, "sampling_noise", False):
+            raise NotImplementedError(
+                "The context adds a fresh noise realisation per sample, so the "
+                "proposal density cannot be re-evaluated at given samples; use the "
+                "log_prob returned with the samples."
+            )
         if any(isinstance(step, GibbsBlock) for step in self.steps):
             raise ValueError(
                 "The chain contains a density-free step (GibbsBlock), so its "
