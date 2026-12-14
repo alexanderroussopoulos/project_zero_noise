@@ -31,6 +31,7 @@ from dingo.gw.frequency_updates import (
 from dingo.gw.gwutils import prior_from_model_metadata
 from dingo.gw.likelihood import StationaryGaussianGWLikelihood
 from dingo.gw.transforms import (
+    AddWhiteNoiseComplex,
     DecimateWaveformsAndASDS,
     chirp_prior_conditioning_settings,
     HeterodynePhase,
@@ -122,6 +123,7 @@ class GWSamplerContext:
         model_metadata: Optional[dict] = None,
         device: Union[torch.device, str] = "cpu",
         data_prep_conditioning: Optional[list[str]] = None,
+        sampling_noise: bool = False,
     ):
         """
         Parameters
@@ -155,6 +157,11 @@ class GWSamplerContext:
             `prepared_data` requires their values, injects them into the
             transform chain, and keys its cache on them; the values themselves
             have a single owner -- the chain.
+        sampling_noise : bool, default False
+            Whether `data_prep` adds a fresh white-noise realisation to each row (for
+            zero-noise injections). `prepared_data` then prepares every requested row
+            anew instead of viewing a cached representation, and a factor draws one
+            sample per row.
         """
         # An injection dict carries its truths under "parameters". Keep them as the
         # event record's injection_parameters (the Result reads them for truth lines
@@ -185,6 +192,7 @@ class GWSamplerContext:
         self.event_metadata = event_metadata
         self.device = device
         self.data_prep_conditioning = list(data_prep_conditioning or [])
+        self.sampling_noise = sampling_noise
         self._prepared_key: Optional[dict] = None
         self._prepared: Optional[torch.Tensor] = None
         self._prior: Optional[PriorDict] = None
@@ -210,6 +218,7 @@ class GWSamplerContext:
         event_data: dict,
         event_metadata: Optional[dict] = None,
         device: Union[torch.device, str] = "cpu",
+        sampling_noise: bool = False,
     ) -> "GWSamplerContext":
         """Build the context from a model-metadata dict -- no model required. The
         domain, one-time data-prep chain, prior, and likelihood are all defined by
@@ -227,6 +236,11 @@ class GWSamplerContext:
             Per-event metadata.
         device : torch.device or str, default "cpu"
             Device for `prepared_data()` and chain-created tensors.
+        sampling_noise : bool, default False
+            Add an independent white-noise realisation to the whitened data of each
+            row `prepared_data` returns, as in training. For zero-noise injections:
+            each sample is then drawn for a different noise realisation, and
+            importance sampling reweights to the zero-noise posterior.
 
         Returns
         -------
@@ -267,6 +281,10 @@ class GWSamplerContext:
             )
         # Whiten and scale (the network expects standardized data).
         transforms.append(WhitenAndScaleStrain(domain.noise_std))
+        # Noise at sampling time goes where training adds it: on the whitened data in
+        # the network domain, before any masking, repackaging or tokenization.
+        if sampling_noise:
+            transforms.append(AddWhiteNoiseComplex())
         # Event frequency-range update, expanded over the analyzed detectors (a
         # triangular detector's arms are keyed by arm name). The request is
         # validated against the training license the first time prepared_data()
@@ -343,6 +361,7 @@ class GWSamplerContext:
             model_metadata=metadata,
             device=device,
             data_prep_conditioning=data_prep_conditioning,
+            sampling_noise=sampling_noise,
         )
 
     @classmethod
@@ -352,6 +371,7 @@ class GWSamplerContext:
         event_data: dict,
         event_metadata: Optional[dict] = None,
         fixed_context_parameters: Optional[dict] = None,
+        sampling_noise: bool = False,
     ) -> "GWSamplerContext":
         """Build the context from a model: its own metadata and its device. Data
         preparation is network-bound, so the settings come from `model.metadata`
@@ -373,6 +393,8 @@ class GWSamplerContext:
             Pinned values of the model's context parameters. They are recorded in
             the context's metadata under `fixed_context_parameters`, since the prior
             of the analysis can depend on them (a pinned bound of a prior).
+        sampling_noise : bool, default False
+            Add a fresh white-noise realisation per row; see `from_model_metadata`.
 
         Returns
         -------
@@ -393,9 +415,10 @@ class GWSamplerContext:
             event_data,
             event_metadata,
             device=model.device,
+            sampling_noise=sampling_noise,
         )
 
-    def prepared_data(self, conditioning=None):
+    def prepared_data(self, conditioning=None, num_rows=None):
         """The event data in the representation the networks condition on: one
         tensor, or for a tokenized (transformer) network the list
         `[waveform, position, token_mask]`.
@@ -410,6 +433,11 @@ class GWSamplerContext:
         the data are prepared once and viewed across the rows; when it varies (a
         sweep), the whole batch runs through the transform chain in one pass,
         uncached, so a caller sweeping a large grid should split it into blocks.
+        `num_rows` asks for that many rows when there is no conditioning.
+
+        With `sampling_noise`, each row carries its own fresh noise realisation, so
+        every call prepares all its rows anew (uncached), and a row count (from
+        `conditioning` or `num_rows`) is required.
 
         The event's network-input settings (analyzed detectors, frequency range,
         PSD notches) are validated against the training licenses before any
@@ -420,6 +448,8 @@ class GWSamplerContext:
         conditioning : dict[str, torch.Tensor], optional
             The chain conditioning available to the calling factor, one value per
             row. May contain columns irrelevant to the preparation.
+        num_rows : int, optional
+            The number of rows to return when no `conditioning` is given.
 
         Returns
         -------
@@ -434,13 +464,32 @@ class GWSamplerContext:
                 "importance sampling. Preparing network input needs the event data "
                 "from the sampling stage."
             )
+        if self.sampling_noise:
+            if conditioning is not None:
+                n_rows = _n_rows(conditioning)
+            elif num_rows is not None:
+                n_rows = num_rows
+            else:
+                raise ValueError(
+                    "With sampling noise, every row has its own noise realisation: "
+                    "pass conditioning or num_rows."
+                )
+            self._validate_event_settings()
+            sample = self._broadcast_event(n_rows)
+            if self.data_prep_conditioning:
+                columns = self._conditioning_columns(conditioning)
+                sample["parameters"] = {k: c.numpy() for k, c in columns.items()}
+            return self._data_prep(sample)
         if not self.data_prep_conditioning:
             if self._prepared is None:
                 self._validate_event_settings()
                 self._prepared = self._data_prep(self.event_data)
-            if conditioning is None:
+            if conditioning is not None:
+                n_rows = _n_rows(conditioning)
+            elif num_rows is not None:
+                n_rows = num_rows
+            else:
                 return self._prepared
-            n_rows = _n_rows(conditioning)
         else:
             columns = self._conditioning_columns(conditioning)
             self._validate_event_settings()
