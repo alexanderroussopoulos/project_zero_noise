@@ -212,3 +212,45 @@ def test_conditional_log_prob_round_trip_matches_sampling_log_prob():
     recomputed = factor.log_prob(samples, context)
     # float32 round-trip floor, as in the unconditional round-trip test above.
     np.testing.assert_allclose(recomputed.numpy(), log_prob.numpy(), atol=1e-5)
+
+
+class _NoisyDataContext:
+    """``SamplerContext`` stub with sampling noise: every requested row is the stored
+    data plus fresh noise. Records the rows it served, so the test can score each
+    sample against its own row."""
+
+    sampling_noise = True
+
+    def __init__(self, data):
+        self._data = data
+        self.served = None
+
+    def prepared_data(self, conditioning=None, num_rows=None):
+        assert conditioning is None and num_rows is not None
+        self.served = self._data + torch.randn(num_rows, *self._data.shape)
+        return self.served
+
+
+def test_sampling_noise_draws_one_sample_per_noisy_row():
+    """With sampling noise, a plain data-conditional FlowFactor draws one sample per
+    data row, and each sample's log_prob is the density given its own row."""
+    factor = FlowFactor(_build_conditional_model())
+    context = _NoisyDataContext(torch.zeros(DATA_SHAPE))
+    torch.manual_seed(0)
+    samples, log_prob = factor.sample_and_log_prob(7, context)
+    assert context.served.shape == (7, *DATA_SHAPE)
+    assert log_prob.shape == (7,) and all(v.shape == (7,) for v in samples.values())
+    z = factor.standardization.standardize(samples, INFERENCE_PARAMETERS)
+    with torch.no_grad():
+        own_row = factor.model.log_prob(z, context.served)
+    own_row = own_row + factor.standardization.log_det(INFERENCE_PARAMETERS)
+    # float32 round-trip floor, as in the round-trip tests above.
+    np.testing.assert_allclose(own_row.numpy(), log_prob.numpy(), atol=1e-5)
+    # Scoring against a different row's noise gives a different density.
+    with torch.no_grad():
+        other_row = factor.model.log_prob(z, context.served.roll(1, 0))
+    assert not np.allclose(
+        other_row.numpy() + factor.standardization.log_det(INFERENCE_PARAMETERS),
+        log_prob.numpy(),
+        atol=1e-5,
+    )
